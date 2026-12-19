@@ -117,6 +117,7 @@ export default function ApiDocs() {
               { name: "states", desc: "State name(s), comma-separated, e.g. Wisconsin,Iowa" },
               { name: "producing_orgs", desc: "Producing station name(s), comma-separated" },
               { name: "contributing_orgs", desc: "Contributing station name(s)" },
+              { name: "stations", desc: "Station key(s) or exact org name(s), comma-separated, e.g. wpr,pbs-wisconsin. A record matches if it lists any of the station's name variants as producing or contributing organization. See /api/v1/stations for keys." },
               { name: "media_types", desc: "Sound or Moving Image" },
               { name: "topics", desc: "Subject heading(s), comma-separated" },
               { name: "genres", desc: "AAPB genre(s), comma-separated: News, Interview, Documentary, Call-in, Debate, Performance, ..." },
@@ -134,6 +135,59 @@ export default function ApiDocs() {
             path="/api/v1/records/:id"
             summary="One record with every field (subjects, people, producing and contributing organizations, holding institution) plus up to six related records that share subjects."
             example={`curl "ORIGIN/api/v1/records/cpb-aacip-513-000000145w"`}
+          />
+          <div id="stations" className="mb-6">
+            <h2 className="text-2xl font-semibold">Stations</h2>
+            <p className="mt-2 text-ink/80 max-w-3xl">
+              AAPB names the same station many ways over the decades ("PBS Wisconsin", "Wisconsin Public Television",
+              "Wisconsin Public Television (WHA-TV)"). A <b>station key</b> groups every name variant, so one call covers
+              the station's whole history. A Station Historian Forge install stores one key (<code>wpr</code>,{" "}
+              <code>pbs-wisconsin</code>, <code>wuwm</code>, <code>wmvs</code>) and calls these routes from its Remote
+              functions. Any other organization also works by key (a slug of its name, shown in{" "}
+              <code>/api/v1/stations</code>) or by exact name.
+            </p>
+          </div>
+          <Endpoint
+            method="GET"
+            path="/api/v1/stations"
+            summary="The station directory: every organization in the snapshot with its key, name variants, record count and state. Curated Wisconsin stations come first, then the largest stations."
+            params={[
+              { name: "state", desc: "Only stations whose records are mostly from this state, e.g. Wisconsin (the name is also matched inside organization names)" },
+              { name: "limit", desc: "Max stations to return, up to 500 (default 100)" },
+            ]}
+            example={`curl "ORIGIN/api/v1/stations?state=Wisconsin"`}
+          />
+          <Endpoint
+            method="GET"
+            path="/api/v1/stations/:key"
+            summary="Station profile: name variants, coverage (first and last year, records per decade), media mix, top topics and series, and the newest records. This is what a Jira or Confluence panel shows as 'this station in the archive'."
+            example={`curl "ORIGIN/api/v1/stations/wpr"`}
+          />
+          <Endpoint
+            method="GET"
+            path="/api/v1/stations/:key/search"
+            summary="Search limited to one station. Every /search parameter works; facets (topics, decades, genres, people's subjects) are counted within the station, so you see what this station covered, not the whole archive."
+            params={[
+              { name: "q", desc: "Optional words, e.g. milwaukee, busing, rent" },
+              { name: "topics / year_from / year_to / ...", desc: "Any search filter" },
+            ]}
+            example={`curl "ORIGIN/api/v1/stations/pbs-wisconsin/search?q=milwaukee&year_from=1960&year_to=1990"`}
+          />
+          <Endpoint
+            method="GET"
+            path="/api/v1/stations/:key/timeline"
+            summary="Records per year for the station, plus the years with no records (gaps). With topic=, only records on that subject: 'what did WPR air about rent, year by year'. An anniversary engine or a Then and Now bridge reads this to find the decades a station covered an issue."
+            params={[
+              { name: "topic", desc: "Subject heading exactly as in topics facets, e.g. Rent" },
+              { name: "from / to", desc: "Year window (default 1900–2100)" },
+            ]}
+            example={`curl "ORIGIN/api/v1/stations/wpr/timeline?topic=Rent"`}
+          />
+          <Endpoint
+            method="GET"
+            path="/api/v1/stations/:key/ask"
+            summary="Ask a question about one station's coverage. Same model pipeline as /api/v1/ask, with every search limited to the station; the response says which station it answered for. Cached 6 hours per question; 20 new questions per hour per client."
+            example={`curl "ORIGIN/api/v1/stations/wpr/ask?q=what+did+WPR+air+about+busing+in+Madison"`}
           />
           <Endpoint
             method="GET"

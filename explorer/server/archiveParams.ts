@@ -8,7 +8,10 @@ import type { ArchiveFilters, SearchParams, SortOrder, TextScope } from "../shar
  * camelCase (web app style, yearFrom) spellings work.
  */
 
-export const FILTER_PARAM_ALIASES: Record<keyof ArchiveFilters, string[]> = {
+/** Query-string filters. anyOrgs is set by the station routes, not read from the URL. */
+type QueryFilterKey = Exclude<keyof ArchiveFilters, "anyOrgs">;
+
+export const FILTER_PARAM_ALIASES: Record<QueryFilterKey, string[]> = {
   states: ["states", "state"],
   producingOrgs: ["producing_orgs", "producingOrgs", "org"],
   contributingOrgs: ["contributing_orgs", "contributingOrgs"],
@@ -22,7 +25,7 @@ export const FILTER_PARAM_ALIASES: Record<keyof ArchiveFilters, string[]> = {
 };
 
 /** Org names contain commas ("KPFA (Radio station : Berkeley, Calif.)"), so those are never comma-split. */
-const NO_COMMA_SPLIT = new Set<keyof ArchiveFilters>(["producingOrgs", "contributingOrgs"]);
+const NO_COMMA_SPLIT = new Set<QueryFilterKey>(["producingOrgs", "contributingOrgs"]);
 
 export const SORTS: SortOrder[] = ["relevance", "newest", "oldest"];
 
@@ -65,7 +68,7 @@ export type ParsedQuery = {
 export function parseSearchQuery(raw: RawQuery): ParsedQuery {
   const notices: string[] = [];
   const filters: ArchiveFilters = {};
-  for (const [key, aliases] of Object.entries(FILTER_PARAM_ALIASES) as [keyof ArchiveFilters, string[]][]) {
+  for (const [key, aliases] of Object.entries(FILTER_PARAM_ALIASES) as [QueryFilterKey, string[]][]) {
     if (key === "yearFrom" || key === "yearTo") {
       const y = year(raw, aliases);
       if (y != null) filters[key] = y;

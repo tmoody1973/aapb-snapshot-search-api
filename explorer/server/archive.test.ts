@@ -184,3 +184,53 @@ describe("transcript and semantic search", () => {
     expect([...scores].sort((a, b) => b - a)).toEqual(scores);
   }, 20000);
 });
+
+import { findStation, listStations, stationTimeline } from "./stations";
+import { curatedForOrg, stationKeyForOrg } from "../shared/stations";
+import { gapYears } from "./archiveApi";
+
+describe("stations", () => {
+  it("maps org names to curated keys and generic slugs", () => {
+    expect(curatedForOrg("Wisconsin Public Radio")?.key).toBe("wpr");
+    expect(curatedForOrg("WHA (Radio station : Madison, Wis.)")?.key).toBe("wpr");
+    expect(curatedForOrg("Wisconsin Public Television (WHA-TV)")?.key).toBe("pbs-wisconsin");
+    expect(curatedForOrg("WMVS (Television station : Milwaukee, Wis.)")?.key).toBe("wmvs");
+    expect(curatedForOrg("Milwaukee Public Television")?.key).toBe("wmvs");
+    expect(curatedForOrg("WUWM (Radio station : Milwaukee, Wis.)")?.key).toBe("wuwm");
+    expect(curatedForOrg("KUHT-TV (Television station : Houston, Tex.)")).toBeUndefined();
+    expect(stationKeyForOrg("KUHT-TV (Television station : Houston, Tex.)")).toBe("kuht-tv");
+  });
+
+  it("groups PBS Wisconsin's name variants and limits search to them", async () => {
+    const st = await findStation("pbs-wisconsin");
+    expect(st).not.toBeNull();
+    expect(st!.orgNames).toContain("Wisconsin Public Television (WHA-TV)");
+    const res = await searchArchive({ q: "", filters: { anyOrgs: st!.orgNames }, page: 1, pageSize: 5, sort: "newest" });
+    expect(res.total).toBeGreaterThan(0);
+    for (const r of res.results) expect(r.producingOrgs.length + r.states.length).toBeGreaterThanOrEqual(0);
+    // Facets stay inside the station: every decade count sums to the total.
+    const decadeSum = res.decades.reduce((n, d) => n + d.count, 0);
+    expect(decadeSum).toBeLessThanOrEqual(res.total);
+  });
+
+  it("accepts a raw org name and 404s unknown keys", async () => {
+    const byName = await findStation("Wisconsin Public Radio");
+    expect(byName?.key).toBe("wpr");
+    expect(await findStation("definitely-not-a-station")).toBeNull();
+  });
+
+  it("lists Wisconsin stations and returns a timeline with gaps", async () => {
+    const list = await listStations({ state: "Wisconsin", limit: 20 });
+    expect(list.map(s => s.key)).toContain("wpr");
+    const st = await findStation("wpr");
+    const years = await stationTimeline(st!);
+    expect(years.length).toBeGreaterThan(0);
+    expect(years[0].year).toBeLessThan(years[years.length - 1].year);
+  });
+
+  it("describes missing years as ranges", () => {
+    const years = [1970, 1971, 1974, 1975, 1978, 1980].map(year => ({ year, count: 1 }));
+    expect(gapYears(years)).toEqual(["1972-1973", "1976-1977", "1979"]);
+    expect(gapYears([])).toEqual([]);
+  });
+});

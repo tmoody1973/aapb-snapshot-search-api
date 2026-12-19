@@ -53,6 +53,8 @@ function facetFilterCond(key: FilterKey, f: ArchiveFilters): SQL | null {
       return sql`EXISTS (SELECT 1 FROM archive_orgs fo WHERE fo.recordId = r.id AND fo.role = 'producing' AND fo.org IN (${inList(f.producingOrgs!)}))`;
     case "contributingOrgs":
       return sql`EXISTS (SELECT 1 FROM archive_orgs fc WHERE fc.recordId = r.id AND fc.role = 'contributing' AND fc.org IN (${inList(f.contributingOrgs!)}))`;
+    case "anyOrgs":
+      return sql`EXISTS (SELECT 1 FROM archive_orgs fa WHERE fa.recordId = r.id AND fa.org IN (${inList(f.anyOrgs!)}))`;
     case "mediaTypes":
       return sql`r.mediaType IN (${inList(f.mediaTypes!)})`;
     case "topics":
@@ -67,6 +69,15 @@ function facetFilterCond(key: FilterKey, f: ArchiveFilters): SQL | null {
 }
 
 type ExcludeKey = FilterKey | "year" | "date";
+
+/**
+ * Each facet skips its own filter so it can show alternatives, but anyOrgs
+ * scopes the whole result set (a station page) and is never skipped, so topic,
+ * decade and media counts stay within that station.
+ */
+function facetExclude(exclude: ExcludeKey[]): ExcludeKey[] {
+  return exclude.filter(e => e !== "anyOrgs");
+}
 
 function combine(conds: (SQL | null | undefined | false)[]): SQL {
   const kept = conds.filter(Boolean) as SQL[];
@@ -99,6 +110,7 @@ function filterConds(f: ArchiveFilters, exclude: ExcludeKey[] = []): SQL[] {
   if (f.states?.length && !exclude.includes("states")) conds.push(facetFilterCond("states", f)!);
   if (f.producingOrgs?.length && !exclude.includes("producingOrgs")) conds.push(facetFilterCond("producingOrgs", f)!);
   if (f.contributingOrgs?.length && !exclude.includes("contributingOrgs")) conds.push(facetFilterCond("contributingOrgs", f)!);
+  if (f.anyOrgs?.length && !exclude.includes("anyOrgs")) conds.push(facetFilterCond("anyOrgs", f)!);
   if (f.mediaTypes?.length && !exclude.includes("mediaTypes")) conds.push(facetFilterCond("mediaTypes", f)!);
   if (f.topics?.length && !exclude.includes("topics")) conds.push(facetFilterCond("topics", f)!);
   if (f.genres?.length && !exclude.includes("genres")) conds.push(facetFilterCond("genres", f)!);
@@ -167,7 +179,7 @@ async function computeFacets(
   const db = await getDb();
   const empty = { states: [], producingOrgs: [], contributingOrgs: [], mediaTypes: [], topics: [], genres: [], collections: [] } as Record<FacetKey, FacetValue[]>;
   if (!db) return { facets: empty, orgStates: {} };
-  const w = (exclude: (FilterKey | "year" | "date")[]) => combine([searchCond, ...filterConds(filters, exclude)]);
+  const w = (exclude: (FilterKey | "year" | "date")[]) => combine([searchCond, ...filterConds(filters, facetExclude(exclude))]);
   // TiDB rejects ORDER BY inside UNION branches, so each facet is its own query;
   // they run in parallel so the extra round trips overlap.
   const facet = (q: SQL) =>
@@ -210,7 +222,7 @@ async function computeDecades(filters: ArchiveFilters, searchCond: SQL | null): 
   if (!db) return [];
   const rows = rowsOf(await db.execute(sql`
     SELECT FLOOR(r.year / 10) * 10 AS decade, COUNT(*) AS n FROM archive_records r
-    WHERE r.year IS NOT NULL AND ${combine([searchCond, ...filterConds(filters, ["year"])])}
+    WHERE r.year IS NOT NULL AND ${combine([searchCond, ...filterConds(filters, facetExclude(["year"]))])}
     GROUP BY decade ORDER BY decade ASC`));
   return rows.map(r => ({ value: `${r.decade}s`, count: Number(r.n) }));
 }

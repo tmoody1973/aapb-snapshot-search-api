@@ -11,6 +11,12 @@ export type ArchiveFilters = {
   states?: string[];
   producingOrgs?: string[];
   contributingOrgs?: string[];
+  /**
+   * Internal station filter: the record lists ANY of these org names in any
+   * role (producing or contributing). Set by the API from ?stations= or by the
+   * /stations/{key} routes; it is not read from the query string directly.
+   */
+  anyOrgs?: string[];
   mediaTypes?: string[];
   topics?: string[];
   /** AAPB genre vocabulary: News, Interview, Documentary, ... */

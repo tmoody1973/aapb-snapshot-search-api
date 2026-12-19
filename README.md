@@ -61,6 +61,19 @@ AAPB public S3 transcripts ──fetch_transcripts.py──▶ transcripts.jsonl
 | `GET /api/v1/records/{id}` | One record: full metadata, transcript summary (sources, character count, excerpt), related records |
 | `GET /api/v1/featured` | Curated highlights for the home page |
 | `GET /api/v1/ask?q=...` | Plain-language answer with the records it used (20 questions per hour per client, answers cached 6 hours) |
+| `GET /api/v1/stations` | Station directory: every organization with its key, name variants, record count and state |
+| `GET /api/v1/stations/{key}` | Station profile: coverage years, decades, media mix, top topics and series, newest records |
+| `GET /api/v1/stations/{key}/search` | Any `/search` query, limited to the station; facets counted within the station |
+| `GET /api/v1/stations/{key}/timeline` | Records per year for the station, optional `topic=`, plus gap years |
+| `GET /api/v1/stations/{key}/ask` | `/ask`, limited to the station |
+
+### Stations
+
+AAPB names the same station many ways over the decades: PBS Wisconsin's records are filed under "PBS Wisconsin", "Wisconsin Public Television", "Wisconsin Public Television (WHA-TV)", "WHA-TV (Television station : Madison, Wis.)" and the Wisconsin Educational Communications Board; Wisconsin Public Radio's under "Wisconsin Public Radio" and "WHA (Radio station : Madison, Wis.)". A **station key** groups every variant, so one call covers a station's whole history.
+
+Curated keys: `wpr` (Wisconsin Public Radio), `pbs-wisconsin` (PBS Wisconsin, formerly WPT), `wuwm` (WUWM Milwaukee Public Radio), `wmvs` (Milwaukee PBS, WMVS/WMVT). The registry lives in `shared/stations.ts`; add an entry with its aliases to merge more variants. Every other organization also gets a station page, keyed by a slug of its name (`KUHT-TV (Television station : Houston, Tex.)` → `kuht-tv`, as listed by `/api/v1/stations`). A station page can be requested by key or by exact organization name.
+
+The same keys work as a filter on `/search`: `?stations=wpr,pbs-wisconsin` keeps records that list any variant of either station as producing or contributing organization. Facets on a station query are computed inside the station, so the topic and decade counts describe that station's coverage.
 
 ### `/search` parameters
 
@@ -74,6 +87,7 @@ AAPB public S3 transcripts ──fetch_transcripts.py──▶ transcripts.jsonl
 | `states` | e.g. `Wisconsin` | — | State of the producing or contributing organization |
 | `producing_orgs` | e.g. `WUWM` | — | Exact organization name (never comma-split; names contain commas) |
 | `contributing_orgs` | e.g. `Wisconsin Public Television` | — | Contributor names |
+| `stations` | station keys or exact org names, comma-separated, e.g. `wpr,pbs-wisconsin` | — | Any name variant of the station, producing or contributing |
 | `media_types` | `Sound`, `Moving Image` | — | Media type |
 | `topics` | e.g. `Housing` | — | Subject term |
 | `genres` | e.g. `News`, `Interview` | — | Parsed from MODS `<genre>` |
@@ -143,6 +157,13 @@ curl -G "$BASE/ask" --data-urlencode "q=what was Milwaukee public radio saying a
 #     A 1972 report from WUWM (Milwaukee Public Radio) covers 'busing and racial balance' in
 #     Milwaukee schools…" plus the records it used
 
+# Stations: directory, profile, search, timeline, ask
+curl "$BASE/stations?state=Wisconsin"
+curl "$BASE/stations/pbs-wisconsin"                       # profile of every PBS Wisconsin name variant
+curl -G "$BASE/stations/pbs-wisconsin/search" --data-urlencode "q=milwaukee" --data-urlencode "year_to=1990"
+curl -G "$BASE/stations/wpr/timeline" --data-urlencode "topic=Rent"   # years, counts, gaps
+curl -G "$BASE/stations/wpr/ask" --data-urlencode "q=what did WPR air about busing in Madison"
+
 # One record
 curl "$BASE/records/cpb-aacip-500-x63b4b50"
 ```
@@ -158,6 +179,8 @@ const { total, results } = await res.json();
 ## How Station Historian uses it
 
 The Forge app does not harvest anything itself. Forge Remote functions and a weekly scheduled trigger call this API, turn results into "memory cards" (year, station, title, description, snippet, catalog link, thumbnail) and write them to the Teamwork Graph through `graph:connector`. Jira and Confluence panels (`jira:issuePanel`, `confluence:macro`) show "From the archive" results for the issue or page topic; a Rovo agent uses the same endpoints as tools (`search_archive`, `ask_archive`); the Anniversary Engine asks for records from 10, 25 or 50 years ago; Then and Now pairs a Milwaukee Legistar file with archive coverage of the same topic.
+
+Each Forge install is configured with one station key (`app.stationKey` in Forge environment variables). Its panels and tools then call `/stations/{key}/search`, `/stations/{key}/timeline` and `/stations/{key}/ask`, so a WPR newsroom sees WPR's history and a PBS Wisconsin producer sees WPT's, both from the same snapshot. The station key is also stamped on every memory card so the Teamwork Graph can answer "what did *we* air about this" as well as "what did public media air about this".
 
 ## Repository layout
 
