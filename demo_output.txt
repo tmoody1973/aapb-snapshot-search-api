@@ -1,0 +1,46 @@
+# AAPB Snapshot Search API: live checks (snapshot of 2026-12-19 10:04 UTC)
+
+## GET /health
+{"status":"ok","records":13700,"db":"/home/ubuntu/aapb_search_api/snapshot.db"}
+
+## Your catalog query, as Solr-compatible API: /api.json?q=Milwaukee&f[access_types][]=online&facet=true
+numFound 17 | QTime 474 ms
+  2012 | June 8, 2012 6:00pm-7:00pm PDT | ['NewsHour Productions']
+  2011 | February 21, 2011 3:00pm-4:00pm PST | ['NewsHour Productions']
+  2012 | August 10, 2012 6:00pm-7:00pm PDT | ['NewsHour Productions']
+  2012 | June 4, 2012 6:00pm-7:00pm PDT | ['NewsHour Productions']
+  2012 | June 4, 2012 3:00pm-4:00pm PDT | ['NewsHour Productions']
+  states {'Washington': 11, 'Wisconsin': 11, 'California': 6, 'New York': 4, 'Georgia': 3, 'Colorado': 2, 'Florida': 2, 'Indiana': 2, 'Louisiana': 2, 'Maryland': 2, 'Nevada': 2, 'New Jersey': 2, 'North Dakota': 2, 'Ohio': 2, 'Pennsylvania': 2, 'Virginia': 2, 'Illinois': 1}
+  producing_organizations {'NewsHour Productions': 13, 'KPFA (Radio station : Berkeley, Calif.)': 1, 'WILL Illinois Public Media': 1}
+  year {'2012': 10, '1968': 2, '2010': 2, '2004': 1, '2011': 1}
+
+## GET /search?q=milwaukee&year_from=2010&year_to=2012
+total 13 | qtime_ms 156.22
+  2012 | June 8, 2012 6:00pm-7:00pm PDT
+  2011 | February 21, 2011 3:00pm-4:00pm PST
+  2012 | August 10, 2012 6:00pm-7:00pm PDT
+
+## GET /search?q=busing&facet=topics
+total 20 | qtime_ms 107.64
+  1969 | On busing : Richmond School Board
+  1945 | 1945-10-28
+  1966 | Press Conference on Transit Strike
+ topics ['African Americans--Civil rights--History', 'Allen, Randy M.', 'Architecture.', 'Arts.']
+ states []
+
+## GET /api/cpb-aacip_513-000000145w (first record, shortened)
+{
+ "id": "cpb-aacip-513-000000145w",
+ "title": "UH-Baylor Football",
+ "date": "1977-10-01",
+ "media_type": "Moving Image",
+ "states": [
+  "Texas"
+ ],
+ "producing_organizations": [
+  "KUHT-TV (Television station)"
+ ]
+}
+
+## GET /api/cpb-aacip_513-nope
+{"status":"404 Not Found","code":"404","message":"Record cpb-aacip_513-nope not found"}
