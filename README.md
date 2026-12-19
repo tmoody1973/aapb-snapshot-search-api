@@ -75,6 +75,8 @@ Curated keys: `wpr` (Wisconsin Public Radio), `pbs-wisconsin` (PBS Wisconsin, fo
 
 The same keys work as a filter on `/search`: `?stations=wpr,pbs-wisconsin` keeps records that list any variant of either station as producing or contributing organization. Facets on a station query are computed inside the station, so the topic and decade counts describe that station's coverage.
 
+Against the December 2026 snapshot (195,764 records): `pbs-wisconsin` groups seven name variants into 2,452 records (1965–2023), `wpr` two variants into 2,961 records. Searching "Milwaukee" inside each station returns 669 PBS Wisconsin and 145 WPR records on metadata alone; AAPB's catalog shows 935 and 194 for the same producers because its search also reads transcript text, which this snapshot adds as transcripts are fetched.
+
 ### `/search` parameters
 
 | Param | Values | Default | Notes |
