@@ -104,11 +104,16 @@ export function deriveStates(tags: string[]): string[] {
   return Array.from(found);
 }
 
+/** Child tables key on (recordId, value[, role]); AAPB lists repeat names, so dedupe at column width. */
+function uniq(values: string[]): string[] {
+  return Array.from(new Set(values.map(v => v.trim().slice(0, 500)).filter(Boolean)));
+}
+
 export function normalizeRecord(rec: RawRecord): NormalizedRecord | null {
   const identifier = (rec.identifier ?? "").trim();
   if (!identifier) return null;
-  const topics = list(rec.subjects);
-  const stations = list(rec.stations);
+  const topics = uniq(list(rec.subjects));
+  const stations = uniq(list(rec.stations));
   const holding = (rec.holding_institution ?? "").trim();
   const rawMedia = (rec.media_type ?? "").trim();
   const mediaType =
@@ -128,15 +133,15 @@ export function normalizeRecord(rec: RawRecord): NormalizedRecord | null {
     thumbnailUrl: (rec.thumbnail_url ?? "").trim(),
     holdingInstitution: holding,
     topics,
-    people: list(rec.people),
+    people: uniq(list(rec.people)),
     producingOrgs: stations,
-    contributingOrgs: holding ? [holding] : [],
-    states: deriveStates(topics),
-    genres: list(rec.genres),
-    collections: list(rec.collections),
-    series: list(rec.series),
-    programs: list(rec.programs),
-    titleParts: list(rec.titleParts),
+    contributingOrgs: holding ? uniq([holding]) : [],
+    states: uniq(deriveStates(topics)),
+    genres: uniq(list(rec.genres)),
+    collections: uniq(list(rec.collections)),
+    series: uniq(list(rec.series)),
+    programs: uniq(list(rec.programs)),
+    titleParts: uniq(list(rec.titleParts)),
   };
 }
 
@@ -170,11 +175,39 @@ async function chunkedInsert(
   rows: unknown[][],
   size = 500
 ): Promise<void> {
-  for (let i = 0; i < rows.length; i += size) {
-    const batch = rows.slice(i, i + size);
-    await conn.query(sql, [batch]);
+  // Safety net for table primary keys: drop exact duplicate rows before batching.
+  if (rows.length && rows[0].length <= 3 && !sql.startsWith("INSERT INTO archive_records")) {
+    const seen = new Set<string>();
+    rows = rows.filter(row => {
+      const k = JSON.stringify(row);
+      if (seen.has(k)) return false;
+      seen.add(k);
+      return true;
+    });
   }
-  console.log(`  ${label}: ${rows.length}`);
+  let i = 0;
+  let inserts = 0;
+  while (i < rows.length) {
+    const n = Math.min(size, rows.length - i);
+    const batch = rows.slice(i, i + n);
+    await conn.query("SAVEPOINT batch");
+    try {
+      await conn.query(sql, [batch]);
+      await conn.query("RELEASE SAVEPOINT batch");
+      inserts++;
+    } catch (error) {
+      const err = error as { errno?: number; sqlMessage?: string };
+      // TiDB cancels a statement that exceeds its per-query memory quota (8175 / 8004);
+      // half the batch and retry, down to single rows.
+      const tooBig = err.errno === 8175 || /memory limit|max-execution-time|8004/i.test(err.sqlMessage ?? "");
+      if (!tooBig || n === 1) throw error;
+      await conn.query("ROLLBACK TO SAVEPOINT batch");
+      size = Math.max(1, Math.floor(n / 2));
+      continue;
+    }
+    i += n;
+  }
+  console.log(`  ${label}: ${rows.length} rows in ${inserts} inserts (batch ${size})`);
 }
 
 async function ensureFulltextIndex(conn: mysql.PoolConnection): Promise<void> {
@@ -199,6 +232,12 @@ async function main() {
   const conn = await pool.getConnection();
   try {
     await conn.beginTransaction();
+    try {
+      await conn.query("SET SESSION tidb_mem_quota_query = 4294967296");
+      console.log("  raised tidb_mem_quota_query to 4 GiB for this session");
+    } catch {
+      console.log("  tidb_mem_quota_query not changeable; using smaller batches");
+    }
     await conn.query("DELETE FROM archive_topics");
     await conn.query("DELETE FROM archive_people");
     await conn.query("DELETE FROM archive_orgs");
@@ -231,25 +270,25 @@ async function main() {
         "aapb_oai",
       ];
       }),
-      300
+      150
     );
     await chunkedInsert(conn, "topics", "INSERT INTO archive_topics (recordId, topic) VALUES ?",
-      records.flatMap(r => r.topics.map(t => [r.id, t.slice(0, 500)])), 800);
+      records.flatMap(r => r.topics.map(t => [r.id, t.slice(0, 500)])), 200);
     await chunkedInsert(conn, "people", "INSERT INTO archive_people (recordId, person) VALUES ?",
-      records.flatMap(r => r.people.map(p => [r.id, p.slice(0, 500)])), 800);
+      records.flatMap(r => r.people.map(p => [r.id, p.slice(0, 500)])), 200);
     await chunkedInsert(conn, "orgs", "INSERT INTO archive_orgs (recordId, org, role) VALUES ?",
       records.flatMap(r => [
         ...r.producingOrgs.map(o => [r.id, o.slice(0, 500), "producing"]),
         ...r.contributingOrgs.map(o => [r.id, o.slice(0, 500), "contributing"]),
-      ]), 800);
+      ]), 200);
     await chunkedInsert(conn, "states", "INSERT INTO archive_states (recordId, state) VALUES ?",
-      records.flatMap(r => r.states.map(s => [r.id, s])), 800);
+      records.flatMap(r => r.states.map(s => [r.id, s])), 200);
     await chunkedInsert(conn, "tags", "INSERT IGNORE INTO archive_tags (recordId, kind, value) VALUES ?",
       records.flatMap(r => [
         ...r.genres.map(v => [r.id, "genre", v.slice(0, 500)]),
         ...r.collections.map(v => [r.id, "collection", v.slice(0, 500)]),
         ...r.series.map(v => [r.id, "series", v.slice(0, 500)]),
-      ]), 800);
+      ]), 200);
 
     await conn.query(
       "INSERT INTO archive_meta (`key`, `value`) VALUES ('lastImport', ?), ('recordCount', ?), ('sourceFile', ?) ON DUPLICATE KEY UPDATE `value` = VALUES(`value`)",
