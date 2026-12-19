@@ -16,16 +16,56 @@ truncated last gzip member.
 
 Usage: python3 enrich_mods.py [records.jsonl] [raw/mods.jsonl.gz] [out.jsonl]
 """
-import os
 import json, os, re, sys, zlib
 
-DIR = os.environ.get("AAPB_DIR", os.path.join(os.path.dirname(os.path.abspath(__file__)), "data"))
+DIR = "/home/ubuntu/aapb_harvest"
 P = r"<(?:[a-z0-9]+:)?"
 GENRE = re.compile(P + r"genre[^>]*>([^<]+)</(?:[a-z0-9]+:)?genre>")
 RELATED = re.compile(
-    P + r'relatedItem type="(series|collection|program)"[^>]*>\s*'
+    P + r'relatedItem type="(series|collection|program|episode)"[^>]*>\s*'
     + P + r"titleInfo[^>]*>\s*" + P + r"title>([^<]+)"
 )
+TITLEINFO = re.compile(P + r"titleInfo([^>]*)>(.*?)</(?:[a-z0-9]+:)?titleInfo>", re.S)
+TITLE_EL = re.compile(P + r"(nonSort|title|subTitle|partNumber|partName)[^>]*>([^<]*)<")
+
+
+def title_text(attrs, body):
+    """Join the pieces of one MODS titleInfo: 'The inner city : Education in Milwaukee'."""
+    parts = [(m.group(1), m.group(2).strip()) for m in TITLE_EL.finditer(body) if m.group(2).strip()]
+    if not parts:
+        return ""
+    out = ""
+    for tag, val in parts:
+        if tag == "nonSort":
+            out = val + (" " if val else "")
+        elif tag == "subTitle":
+            out = out.rstrip() + " : " + val
+        else:
+            out = (out + " " + val) if out and not out.endswith(" ") else out + val
+    return re.sub(r"\s+", " ", out).strip()
+
+
+def titles(xml):
+    """(primary, [series...], [episode/part...], [every title string]) like the catalog's display title."""
+    primary, series, episodes, every = "", [], [], []
+    for m in TITLEINFO.finditer(xml):
+        t = title_text(m.group(1), m.group(2))
+        if not t:
+            continue
+        every.append(t)
+        if "usage=\"primary\"" in m.group(1) or not primary:
+            primary = primary or t
+    for k, t in RELATED.findall(xml):
+        if k == "series":
+            series.append(t)
+        elif k in ("episode", "program"):
+            episodes.append(t)
+    return primary, series, episodes, every
+
+
+def display_title(primary, series, episodes):
+    parts = clean([*series, *episodes, primary])
+    return "; ".join(parts) if len(parts) > 1 else (parts[0] if parts else "")
 TOPIC = re.compile(P + r"topic[^>]*>([^<]+)</(?:[a-z0-9]+:)?topic>")
 
 
@@ -62,9 +102,12 @@ def main(src, raw, dest):
     for row in read_raw(raw):
         xml = row["mods"]
         items = RELATED.findall(xml)
+        primary, series, episodes, every = titles(xml)
         extra[row["identifier"]] = {
+            "displayTitle": display_title(primary, series, episodes),
+            "titleParts": clean(every),
             "genres": clean(GENRE.findall(xml)),
-            "series": clean(t for k, t in items if k == "series"),
+            "series": clean([*series, *(t for k, t in items if k == "series")]),
             "collections": clean(t for k, t in items if k == "collection"),
             "programs": clean(t for k, t in items if k == "program"),
             "topics": clean(TOPIC.findall(xml)),
@@ -84,6 +127,10 @@ def main(src, raw, dest):
                 enriched += 1
                 subs = clean(r.get("subjects", []) + e["topics"])
                 r["subjects"] = subs
+                if e["displayTitle"] and e["displayTitle"] != r.get("title"):
+                    r["displayTitle"] = e["displayTitle"]
+                if e["titleParts"]:
+                    r["titleParts"] = e["titleParts"]
                 for k in ("genres", "series", "collections", "programs"):
                     if e[k]:
                         r[k] = e[k]

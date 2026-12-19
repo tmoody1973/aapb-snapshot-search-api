@@ -41,6 +41,8 @@ type RawRecord = {
   identifier?: string;
   datestamp?: string;
   title?: string;
+  displayTitle?: string;
+  titleParts?: string[];
   date?: string;
   media_type?: string;
   description?: string;
@@ -53,6 +55,7 @@ type RawRecord = {
   genres?: string[];
   collections?: string[];
   series?: string[];
+  programs?: string[];
 };
 
 export type NormalizedRecord = {
@@ -75,6 +78,8 @@ export type NormalizedRecord = {
   genres: string[];
   collections: string[];
   series: string[];
+  programs: string[];
+  titleParts: string[];
 };
 
 const list = (v?: string[] | string): string[] => {
@@ -113,7 +118,7 @@ export function normalizeRecord(rec: RawRecord): NormalizedRecord | null {
   return {
     id: normalizeId(identifier),
     datestamp: rec.datestamp ?? "",
-    title: (rec.title ?? "").trim(),
+    title: ((rec.displayTitle ?? "").trim() || (rec.title ?? "").trim()),
     description: (rec.description ?? "").trim(),
     date,
     year: yearMatch ? Number(yearMatch[1]) : null,
@@ -130,6 +135,8 @@ export function normalizeRecord(rec: RawRecord): NormalizedRecord | null {
     genres: list(rec.genres),
     collections: list(rec.collections),
     series: list(rec.series),
+    programs: list(rec.programs),
+    titleParts: list(rec.titleParts),
   };
 }
 
@@ -205,7 +212,7 @@ async function main() {
       `INSERT INTO archive_records (id, datestamp, title, description, searchText, searchLower, titleLower, date, year, mediaType, assetType, catalogUrl, thumbnailUrl, holdingInstitution, source)
        VALUES ?`,
       records.map(r => {
-        const searchText = [r.title, r.description, ...r.topics, ...r.people, ...r.producingOrgs, ...r.genres, ...r.collections, ...r.series].join(" \n ");
+        const searchText = [r.title, ...r.titleParts, r.description, r.holdingInstitution, ...r.topics, ...r.people, ...r.producingOrgs, ...r.contributingOrgs, ...r.genres, ...r.collections, ...r.series, ...r.programs].join(" \n ");
         return [
         r.id,
         r.datestamp,

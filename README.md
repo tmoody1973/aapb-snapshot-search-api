@@ -12,10 +12,19 @@ It is the search backbone of **Station Historian**, a Forge app entered in [Atla
 
 AAPB's experimental catalog API (`/api.json`) sits behind a Cloudflare Turnstile check that returns 404 to unverified clients, so it cannot be called from a server or a Forge app. Two parts of AAPB do answer plain HTTP:
 
-1. **OAI-PMH feed** — `https://americanarchive.org/oai.xml?verb=ListRecords` returns the full MODS metadata of every Online Reading Room item, 100 per page. A full harvest takes about 3–4 hours (170,000+ records and still growing as AAPB ingests).
+1. **OAI-PMH feed** — `https://americanarchive.org/oai.xml?verb=ListRecords` returns the full MODS metadata of every Online Reading Room item, 100 per page. A full harvest takes about 3–4 hours (195,764 records in December 2026; it grows as AAPB ingests).
 2. **Transcript files** — the catalog's own code (`app/models/transcript_file.rb` and `pb_core_presenter.rb` in [WGBH-MLA/AAPB2](https://github.com/WGBH-MLA/AAPB2)) reads transcripts from a world-readable S3 bucket: `https://s3.amazonaws.com/americanarchive.org/transcripts/{id}/{id}-transcript.{json,txt}`. These are the same texts the catalog's Solr `text` field indexes, which is why AAPB's own "Milwaukee" search finds words that are only spoken. The credentialed `/api/{id}/transcript` endpoint is not needed.
 
 Harvest once, then serve everything from a local database. The live AAPB catalog is never called at request time.
+
+### What the snapshot covers, and what the catalog shows that it doesn't
+
+The OAI feed returns every **Online Reading Room** record (streamable audio and video), 195,764 as of December 2026. AAPB's catalog also lists items that are **on-location only** (watchable at GBH or the Library of Congress), **private**, or **not digitized**. For the Milwaukee query the catalog shows 3,464 online, 6,355 digitized and 7,281 total records; the snapshot serves the first group. That gap is an access limit, not a bug.
+
+Two catalog behaviours are matched so local stations search the way they expect:
+
+- **Full display titles.** PBS Wisconsin's "Constitutional Minutes; Milwaukee desegregation; 106" is stored in MODS as three pieces: a primary title ("106"), a `relatedItem type="series"` ("Constitutional Minutes") and an `relatedItem type="episode"` ("Milwaukee desegregation"). `enrich_mods.py` rebuilds the catalog-style title and keeps every title part searchable, so "Milwaukee desegregation" finds it.
+- **Spoken words.** The catalog ranks items by words said on air because its Solr `text` field includes transcript and caption bodies. The snapshot does the same through transcript search; caption files (S3 `captions/{id}/{id}.srt1.srt` or `.vtt`) exist for some video records but were absent for every Wisconsin Public Radio and PBS Wisconsin item sampled.
 
 ## Architecture
 
