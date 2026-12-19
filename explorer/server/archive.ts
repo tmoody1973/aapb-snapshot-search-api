@@ -196,15 +196,22 @@ async function attachListFields(items: ArchiveListItem[]): Promise<void> {
   for (const row of stateRows) byId.get(row.recordId as string)?.states.push(row.state as string);
 }
 
+/** MODS titles carry XML entities ("Here &amp; Now"); show them decoded. */
+function decodeEntities(text: string): string {
+  return text
+    .replace(/&amp;/g, "&").replace(/&lt;/g, "<").replace(/&gt;/g, ">")
+    .replace(/&quot;/g, '"').replace(/&#39;|&apos;/g, "'").replace(/&nbsp;/g, " ");
+}
+
 function toListItem(row: Record<string, unknown>): ArchiveListItem {
   return {
     id: row.id as string,
-    title: (row.title as string) ?? "",
+    title: decodeEntities((row.title as string) ?? ""),
     date: (row.date as string) || null,
     year: row.year == null ? null : Number(row.year),
     mediaType: (row.mediaType as string) || null,
     thumbnailUrl: (row.thumbnailUrl as string) || null,
-    description: (row.description as string) || null,
+    description: row.description ? decodeEntities(row.description as string) : null,
     producingOrgs: [],
     states: [],
   };
