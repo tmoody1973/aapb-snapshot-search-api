@@ -93,10 +93,48 @@ function metadataCond(tokens: string[], match: "all" | "any"): SQL | null {
 }
 
 /** Keyword condition over metadata, transcripts, or both. */
+/**
+ * Metadata matches as an id list, cached for 5 minutes like transcript matches.
+ * A REGEXP scan of 195k searchLower values costs ~0.8 s, and a request needs the
+ * search condition ~11 times (count, page, 7 facets, decades); with the list they
+ * all become primary-key lookups. Lists at or above the cap fall back to REGEXP
+ * so totals stay exact for very broad words.
+ */
+const META_CACHE = new Map<string, { at: number; ids: string[] | null }>();
+const META_CACHE_TTL_MS = 5 * 60 * 1000;
+const META_CACHE_MAX = 300;
+const META_MAX_IDS = 6000;
+
+async function metadataIdList(tokens: string[], match: "all" | "any"): Promise<string[] | null> {
+  const key = `${match}|${[...tokens].sort().join(" ")}`;
+  const hit = META_CACHE.get(key);
+  if (hit && Date.now() - hit.at < META_CACHE_TTL_MS) return hit.ids;
+  const db = await getDb();
+  if (!db) return null;
+  const rows = rowsOf(await db.execute(sql`
+    SELECT r.id AS id FROM archive_records r
+    WHERE ${metadataCond(tokens, match)!} LIMIT ${META_MAX_IDS + 1}`));
+  const ids = rows.map(r => r.id as string);
+  const list = ids.length > META_MAX_IDS ? null : ids;
+  if (META_CACHE.size >= META_CACHE_MAX) META_CACHE.delete(META_CACHE.keys().next().value as string);
+  META_CACHE.set(key, { at: Date.now(), ids: list });
+  return list;
+}
+
+function idListCond(ids: string[]): SQL {
+  return ids.length ? sql`r.id IN (${sql.join(ids.map(id => sql`${id}`), sql`, `)})` : sql`1 = 0`;
+}
+
+/** Keyword condition over metadata, transcripts, or both. */
 async function keywordCond(tokens: string[], match: "all" | "any", scope: TextScope): Promise<SQL | null> {
-  const meta = metadataCond(tokens, match);
+  if (!tokens.length) return null;
+  const metaPromise =
+    scope === "transcript"
+      ? null
+      : metadataIdList(tokens, match).then(ids => (ids ? idListCond(ids) : metadataCond(tokens, match)));
+  const txPromise = scope === "metadata" ? null : transcriptCond(tokens, match);
+  const [meta, tx] = await Promise.all([metaPromise, txPromise]);
   if (scope === "metadata") return meta;
-  const tx = await transcriptCond(tokens, match);
   if (scope === "transcript") return tx;
   return meta && tx ? sql`(${meta} OR ${tx})` : (meta ?? tx);
 }
@@ -255,6 +293,8 @@ export async function searchArchive(params: SearchParams): Promise<SearchRespons
   }
   const where = combine([searchCond, ...filterConds(filters)]);
   const fields = sql`r.id, r.title, r.date, r.year, r.mediaType, r.thumbnailUrl, r.description`;
+  // Facets and decades do not depend on the page, so they run alongside it.
+  const sides = Promise.all([computeFacets(filters, searchCond), computeDecades(filters, searchCond)]);
   let results: ArchiveListItem[];
   let total: number;
 
@@ -305,11 +345,7 @@ export async function searchArchive(params: SearchParams): Promise<SearchRespons
     }
   }
 
-  const [facetData, decades] = await Promise.all([
-    computeFacets(filters, searchCond),
-    computeDecades(filters, searchCond),
-  ]);
-  await attachListFields(results);
+  const [[facetData, decades]] = await Promise.all([sides, attachListFields(results)]);
   return {
     total,
     page,

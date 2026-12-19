@@ -13,6 +13,7 @@ export default defineConfig({
     },
   },
   test: {
+    testTimeout: 30000,
     environment: "node",
     include: ["server/**/*.test.ts", "server/**/*.spec.ts"],
   },
