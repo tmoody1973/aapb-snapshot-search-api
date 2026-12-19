@@ -1,0 +1,1 @@
+{"routes":[{"path":"/","title":"Home"},{"path":"/search","title":"Search"},{"path":"/record/:id","title":"Record"},{"path":"/api","title":"API docs"}]}

@@ -1,0 +1,1 @@
+ALTER TABLE `archive_transcripts` ADD `tokens` mediumtext NOT NULL;

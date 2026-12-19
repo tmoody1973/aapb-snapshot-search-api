@@ -1,0 +1,1 @@
+ALTER TABLE `archive_transcripts` ADD `searchLower` mediumtext NOT NULL;

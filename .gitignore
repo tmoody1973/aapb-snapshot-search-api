@@ -5,3 +5,10 @@ __pycache__/
 snapshot.db
 snapshot.db.tmp
 data/
+
+# harvest outputs
+harvest/data/
+*.jsonl
+*.jsonl.gz
+node_modules/
+dist/

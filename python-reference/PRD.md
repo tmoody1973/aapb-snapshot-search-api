@@ -229,3 +229,17 @@ AAPB_DB=./snapshot.db .venv/bin/uvicorn app:app --host 0.0.0.0 --port 8000
 ```
 
 Files: `store.py` (loader and search engine), `app.py` (routes), `tests/test_api.py`, `demo_output.txt` (live checks), `README.md`.
+
+---
+
+## 16. v2 update (December 2026): transcripts and meaning search
+
+The production edition (`explorer/` in this repository, live at https://aapbarch-npuwnltd.manus.space) superseded this FastAPI + SQLite reference with Node/Express/tRPC on MySQL-compatible TiDB. What changed:
+
+- **Transcript search.** AAPB's catalog indexes transcript text in its Solr `text` field. The production app fetches the same public transcript files the catalog reads (`https://s3.amazonaws.com/americanarchive.org/transcripts/{id}/{id}-transcript.{json,txt}`, no credentials) with `harvest/fetch_transcripts.py`: 40,677 transcripts, 1.26 billion characters. `in=transcript|metadata|all` scopes keyword search; results carry a ~300-character snippet and `matchSource`. Full text is never returned.
+- **Meaning search.** `semantic=1` ranks records by cosine similarity to a local MiniLM-L6-v2 embedding (384-d, quantized, bundled). "affordable apartments for working families" finds "Designing and Building Affordable Housing" (0.43) with no shared keywords.
+- **Ask mode.** `GET /api/v1/ask` expands the question into search terms, merges semantic hits, and answers from snippets and metadata with citations.
+- **Catalog parity filters.** States, producing and contributing organizations (grouped by state like the catalog sidebar), media type, topic, genre, collection/series, exact date and year range, sort and paging.
+- **Full feed harvest.** The OAI harvest was extended past the first partial run to the complete feed (170,000+ records), with a second pass storing raw MODS for genre/series/collection enrichment.
+
+The acceptance criteria in sections 11-12 still describe the reference edition. Endpoint tests for the production app live in `explorer/server/archive.test.ts`.

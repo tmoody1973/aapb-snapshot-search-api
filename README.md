@@ -1,64 +1,216 @@
-# AAPB Snapshot Search API
+# AAPB Archive Explorer — public search API and web app for the American Archive of Public Broadcasting
 
-A small FastAPI service that searches the American Archive of Public Broadcasting (AAPB) from a local snapshot of its public OAI-PMH feed. It rebuilds the catalog's search and filtering as an open API: keyword search, the same facet fields AAPB's Solr index uses, and a Solr-shaped `/api.json` endpoint so code written for AAPB's experimental API keeps working.
+A public, CORS-open JSON API and search website over the [American Archive of Public Broadcasting](https://americanarchive.org) (AAPB). It rebuilds what the AAPB catalog search does — keyword and **transcript** search, **meaning (semantic) search**, the catalog's facet filters, and a plain-language "ask" mode — from a snapshot harvested out of AAPB's own OAI-PMH feed and its public transcript files. No key, no login, no credentials.
 
-Pipeline: `harvest.py` (OAI-PMH feed to `records.jsonl`) → `store.py` (SQLite + FTS5 + facets) → `app.py` (HTTP API).
+It is the search backbone of **Station Historian**, a Forge app entered in [Atlassian Codegeist 2026](https://codegeist2026.devpost.com/): it lets a public media newsroom (for example WUWM, Milwaukee Public Radio) pull what public broadcasting said about an issue — housing, busing, rent, transit — straight into Jira issues, Confluence planning pages and Rovo agent answers.
 
-It does not call `americanarchive.org` at request time. AAPB's live API and catalog sit behind a Cloudflare Turnstile check, which returns 404 for unverified clients. The OAI feed does not, so `store.py` loads harvested records into SQLite with full-text search (FTS5).
+- **Website:** https://aapbarch-npuwnltd.manus.space
+- **API base:** `https://aapbarch-npuwnltd.manus.space/api/v1`
+- **API documentation page:** https://aapbarch-npuwnltd.manus.space/api
 
-## Quick start
+## Why a snapshot instead of calling AAPB directly
 
-```bash
-python3 -m venv .venv && .venv/bin/pip install -r requirements.txt
+AAPB's experimental catalog API (`/api.json`) sits behind a Cloudflare Turnstile check that returns 404 to unverified clients, so it cannot be called from a server or a Forge app. Two parts of AAPB do answer plain HTTP:
 
-# 1. Harvest (optional if you already have records.jsonl; takes 1.5-3 h for the full feed)
-.venv/bin/python harvest.py            # writes data/records.jsonl
+1. **OAI-PMH feed** — `https://americanarchive.org/oai.xml?verb=ListRecords` returns the full MODS metadata of every Online Reading Room item, 100 per page. A full harvest takes about 3–4 hours (170,000+ records and still growing as AAPB ingests).
+2. **Transcript files** — the catalog's own code (`app/models/transcript_file.rb` and `pb_core_presenter.rb` in [WGBH-MLA/AAPB2](https://github.com/WGBH-MLA/AAPB2)) reads transcripts from a world-readable S3 bucket: `https://s3.amazonaws.com/americanarchive.org/transcripts/{id}/{id}-transcript.{json,txt}`. These are the same texts the catalog's Solr `text` field indexes, which is why AAPB's own "Milwaukee" search finds words that are only spoken. The credentialed `/api/{id}/transcript` endpoint is not needed.
 
-# 2. Build the database from harvested records (rebuilds atomically; safe to rerun)
-.venv/bin/python store.py --records data/records.jsonl --db snapshot.db
+Harvest once, then serve everything from a local database. The live AAPB catalog is never called at request time.
 
-# Run the API
-AAPB_DB=./snapshot.db .venv/bin/uvicorn app:app --host 0.0.0.0 --port 8000
+## Architecture
 
-# Tests
-.venv/bin/pytest
+```
+AAPB OAI-PMH feed ──harvest.py──▶ records.jsonl ──enrich_mods.py──▶ records.enriched.jsonl
+                                  (metadata)        (genres, series, collections from raw MODS)
+AAPB public S3 transcripts ──fetch_transcripts.py──▶ transcripts.jsonl.gz
+                                  (40,000+ transcripts, ~1.2 billion characters)
+                                                │
+              import-aapb.ts / import-transcripts.ts / embed-records.ts
+                                                ▼
+              MySQL-compatible database (TiDB) + bundled MiniLM embedder
+                                                ▼
+        Express + tRPC  ──▶  /api/v1 (public JSON API, CORS open)
+                        ──▶  React web app (search, record pages, API docs)
 ```
 
-## Endpoints
-
-| Endpoint | Purpose |
+| Layer | Technology |
 | --- | --- |
-| `GET /search` | Friendly search with facets, year range, and named filters |
-| `GET /api.json` | Solr-compatible search: `q`, `f[field][]`, `rows`, `start`, `facet`, `facet.field[]`, `fl` |
-| `GET /api/{id}` | One record; AAPB-style 404 JSON for unknown ids; accepts `-` or `_` after `cpb-aacip` |
-| `GET /facets` | Every facet value and count in the snapshot |
-| `GET /health` | Status and record count |
-| `GET /docs` | Generated OpenAPI documentation |
+| API and web server | Node.js, Express, tRPC |
+| Database | MySQL 8 / TiDB through Drizzle ORM (managed TiDB in production) |
+| Keyword search | Word-boundary `REGEXP` matching over title, description, topics, people, series and transcript tokens; no FULLTEXT index needed |
+| Transcript search | Single-pass token scan of `archive_transcripts.tokens`, 300-character snippets, 5-minute id cache |
+| Meaning search | `Xenova/all-MiniLM-L6-v2` (quantized, 23 MB, bundled in `server/model`), in-memory cosine ranking over 384-dimension vectors stored as base64 `TEXT` |
+| Ask mode | A chat model rewrites the question into search terms, merges semantic hits, then writes a cited answer from snippets only |
+
+## API
+
+| Endpoint | What it returns |
+| --- | --- |
+| `GET /api/v1/health` | Status, record count, last import time |
+| `GET /api/v1/stats` | Snapshot stats: stations, states, topics, year range, media mix, top states/stations/topics/genres, Milwaukee and Wisconsin counts |
+| `GET /api/v1/search` | Paged results with facets, decades, contributing-org-to-state map, query mode |
+| `GET /api/v1/records/{id}` | One record: full metadata, transcript summary (sources, character count, excerpt), related records |
+| `GET /api/v1/featured` | Curated highlights for the home page |
+| `GET /api/v1/ask?q=...` | Plain-language answer with the records it used (20 questions per hour per client, answers cached 6 hours) |
+
+### `/search` parameters
+
+| Param | Values | Default | Notes |
+| --- | --- | --- | --- |
+| `q` | text, up to 8 words | — | Matches title, description, topics, people, series, collections, and transcript text |
+| `in` | `all`, `metadata`, `transcript` | `all` | Where to look. `all` matches the AAPB catalog, which searches transcripts too |
+| `match` | `all`, `any` | `all` | AND or OR between query words |
+| `semantic` | `1` | off | Meaning search: ranks every record by embedding similarity, then applies the same filters |
+| `min_score` | 0 to 1 | `0.3` | Cosine cutoff for semantic search |
+| `states` | e.g. `Wisconsin` | — | State of the producing or contributing organization |
+| `producing_orgs` | e.g. `WUWM` | — | Exact organization name (never comma-split; names contain commas) |
+| `contributing_orgs` | e.g. `Wisconsin Public Television` | — | Contributor names |
+| `media_types` | `Sound`, `Moving Image` | — | Media type |
+| `topics` | e.g. `Housing` | — | Subject term |
+| `genres` | e.g. `News`, `Interview` | — | Parsed from MODS `<genre>` |
+| `collections` | series or collection title | — | MODS `<relatedItem type="series">` |
+| `date` | `1974`, `1974-05`, `1974-05-02` | — | Exact year, month or day |
+| `year_from`, `year_to` | 4-digit year | — | Range; swapped if reversed |
+| `sort` | `relevance`, `newest`, `oldest` | `relevance` with `q`, else `newest` | |
+| `page`, `page_size` | | `1`, `20` | `page_size` capped at 100 |
+
+Both snake_case and camelCase spellings work, and repeated (`?states=Iowa&states=Wisconsin`) or comma-separated values are accepted. Dropped or capped values come back in a `notices` array instead of failing silently.
+
+### Response shape
+
+```json
+{
+  "total": 470,
+  "page": 1,
+  "pageSize": 3,
+  "tookMs": 2480,
+  "mode": "keyword",
+  "in": "transcript",
+  "highlight": ["school", "segregation"],
+  "facets": { "states": [], "mediaTypes": [], "genres": [], "topics": [] },
+  "decades": [{ "value": "1960s", "count": 41 }],
+  "orgStates": { "WUWM": ["Wisconsin"] },
+  "results": [
+    {
+      "id": "cpb-aacip-28-ns0ks6jk1n",
+      "title": "On busing : Richmond School Board",
+      "year": 1969,
+      "mediaType": "Sound",
+      "thumbnailUrl": "https://s3.amazonaws.com/americanarchive.org/thumbnail/...",
+      "matchSource": "transcript",
+      "score": null,
+      "snippet": "…parents at verities and probably 85 90 percent of the other community have said they wanted the neighborhood schools…"
+    }
+  ]
+}
+```
+
+- Record ids use dashes (`cpb-aacip-500-x63b4b50`); AAPB catalog URLs use the underscore form: `https://americanarchive.org/catalog/cpb-aacip_500-x63b4b50`.
+- `matchSource` is `metadata`, `transcript` or `both`; `score` is set only for semantic results.
+- Transcript search returns **snippets only** (about 300 characters around a match). Full transcript text is never served.
+- Errors are `{ "error": { "code": "...", "message": "..." } }`.
 
 ## Examples
 
 ```bash
-# The catalog's Milwaukee search, through the compatibility endpoint
-curl -g "http://localhost:8000/api.json?q=Milwaukee&f%5Baccess_types%5D%5B%5D=online&facet=true&facet.field%5B%5D=states"
+BASE=https://aapbarch-npuwnltd.manus.space/api/v1
 
-# Friendly search: Wisconsin items from 1965 to 1975
-curl "http://localhost:8000/search?state=Wisconsin&year_from=1965&year_to=1975"
+# Keyword search across metadata and transcripts, Wisconsin only
+curl -G "$BASE/search" --data-urlencode "q=Milwaukee rent" --data-urlencode "states=Wisconsin" --data-urlencode "page_size=5"
 
-# Rent stories, with topic and year facets
-curl "http://localhost:8000/search?q=rent&facet=topics&facet=year"
+# Only what was said on air
+curl -G "$BASE/search" --data-urlencode "q=school segregation" --data-urlencode "in=transcript"
+
+# Meaning search: finds housing coverage without the words "apartments" or "working families"
+curl -G "$BASE/search" --data-urlencode "q=affordable apartments for working families" --data-urlencode "semantic=1"
+# -> "Designing and Building Affordable Housing" (score 0.43), "The Working Poor Families Project Report" (0.41)
+
+# The catalog's Milwaukee page, rebuilt: Wisconsin items, newest first, with facets
+curl -G "$BASE/search" --data-urlencode "states=Wisconsin" --data-urlencode "sort=newest"
+
+# Plain-language question (the Time Machine chat)
+curl -G "$BASE/ask" --data-urlencode "q=what was Milwaukee public radio saying about busing"
+# -> "The AAPB holdings here include two Milwaukee-area public radio items that mention busing.
+#     A 1972 report from WUWM (Milwaukee Public Radio) covers 'busing and racial balance' in
+#     Milwaukee schools…" plus the records it used
+
+# One record
+curl "$BASE/records/cpb-aacip-500-x63b4b50"
 ```
 
-## Files
+```js
+// From a Forge resolver, Forge Remote function, webtrigger, or browser
+const res = await fetch(`${BASE}/search?` + new URLSearchParams({
+  q: issue.summary, states: "Wisconsin", semantic: "1", page_size: "5",
+}));
+const { total, results } = await res.json();
+```
 
-| File | Role |
+## How Station Historian uses it
+
+The Forge app does not harvest anything itself. Forge Remote functions and a weekly scheduled trigger call this API, turn results into "memory cards" (year, station, title, description, snippet, catalog link, thumbnail) and write them to the Teamwork Graph through `graph:connector`. Jira and Confluence panels (`jira:issuePanel`, `confluence:macro`) show "From the archive" results for the issue or page topic; a Rovo agent uses the same endpoints as tools (`search_archive`, `ask_archive`); the Anniversary Engine asks for records from 10, 25 or 50 years ago; Then and Now pairs a Milwaukee Legistar file with archive coverage of the same topic.
+
+## Repository layout
+
+| Path | What |
 | --- | --- |
-| `harvest.py` | OAI-PMH harvester for the AAPB Online Reading Room feed |
-| `store.py` | Loader (JSONL to SQLite + FTS5 + facets) and search engine |
-| `app.py` | FastAPI routes |
-| `tests/test_api.py` | 28 tests over crafted fixtures |
-| `demo_output.txt` | Output of live checks against the harvest snapshot |
-| `AAPB_Search_API_PRD.md` | Product requirements, API reference, test results |
+| `explorer/` | Production app: Express + tRPC API (`server/`), React UI (`client/`), Drizzle schema and migrations (`drizzle/`), import and embedding scripts (`scripts/`) |
+| `harvest/` | `harvest.py` (OAI-PMH to normalized `records.jsonl`), `harvest_raw.py` (raw MODS for enrichment), `enrich_mods.py` (genres, series, collections), `fetch_transcripts.py` (public S3 transcripts) |
+| `python-reference/` | First, simpler edition: FastAPI + SQLite FTS5 over the snapshot, with its own PRD. Good for reading the design without the full app; it predates transcript and semantic search |
 
-## Known limits
+Harvest scripts write to `$AAPB_DIR` (default `harvest/data`). Each is restartable: `harvest.py` resumes from a saved paging token, `harvest_raw.py` skips records already saved, and `fetch_transcripts.py` skips ids already fetched.
 
-The snapshot holds only Online Reading Room items, which is what the OAI feed carries. Genres are empty until the harvester parses the MODS `<genre>` element. Audio and video are not served; records link to AAPB catalog pages. SQLite serves one process comfortably; move to Postgres or Meilisearch for multi-instance deployment.
+## Run it yourself
+
+Requirements: Node.js 20+, pnpm, Python 3.10+ for the harvesters, a MySQL 8-compatible database (MySQL, MariaDB, TiDB), and about 4 GB RAM for importing and embedding.
+
+```bash
+# 1. Harvest (3-4 hours for the full feed, run in tmux or screen)
+export AAPB_DIR=$PWD/harvest/data
+python3 harvest/harvest.py            # records.jsonl
+python3 harvest/harvest_raw.py        # raw/mods.jsonl.gz (needed for genres/series)
+python3 harvest/enrich_mods.py        # records.enriched.jsonl
+python3 harvest/fetch_transcripts.py  # transcripts.jsonl.gz (12 workers; more get 403s)
+
+# 2. Database
+cd explorer
+echo 'DATABASE_URL=mysql://user:pass@localhost:3306/aapb' > .env
+pnpm install
+node scripts/migrate.mjs                                # applies drizzle/*.sql one statement at a time
+pnpm tsx scripts/import-aapb.ts "$AAPB_DIR/records.enriched.jsonl"
+pnpm tsx scripts/embed-records.ts                       # incremental via sha256; ~5 min per 100k records
+pnpm tsx scripts/import-transcripts.ts                  # fills archive_transcripts
+
+# 3. Serve
+pnpm build && pnpm start        # http://localhost:3000, API at /api/v1
+```
+
+Notes from production:
+
+- TiDB has no `FULLTEXT` indexes and a 255-byte limit on `BINARY`, so matching is done with `REGEXP` and vectors are stored as base64 `TEXT`. On plain MySQL 8 you can switch to `FULLTEXT` and `BLOB`; on Postgres to `tsvector` and `pgvector`.
+- `drizzle-kit migrate` wraps DDL in a transaction, which TiDB rejects; `scripts/migrate.mjs` applies each statement separately.
+- Import the full feed in one pass (the importer runs in one transaction). If `max_allowed_packet` is small, raise it.
+- Ask mode needs an OpenAI-compatible chat endpoint via `MANUS_API_URL` and `MANUS_API_KEY` (the bundled `server/_core/llm.ts` client).
+- The bundled model lives in `server/model/all-MiniLM-L6-v2` (config, tokenizer, `onnx/model_quantized.onnx`, from `Xenova/all-MiniLM-L6-v2` on Hugging Face). No model download at runtime.
+
+### Hosting: managed host, a VPS, or Neon
+
+| Option | Fit | Work |
+| --- | --- | --- |
+| **Managed host (current)** | Best for the demo: always on, HTTPS, shared database, published URL | None; keep the site public so Forge can reach it |
+| **Own VPS** | Fine for a Forge Remote backend; needs 2-4 GB RAM (transcripts take ~2.5 GB) | TLS and reverse proxy, process manager, backups, monitoring; Forge Remote functions must be able to reach it |
+| **Neon (Postgres)** | Gives real full-text search (`tsvector`) and `pgvector`, better multi-instance scaling | Port the Drizzle schema and dialect; rewrite `REGEXP` matching and the token scan as `tsquery`; move base64 vectors to `pgvector`; re-import everything |
+
+For Codegeist, the recommendation is to stay on the managed host and keep the API public so the Forge app can call it from Forge Remote or a webtrigger. Neon becomes worth it once more than one server instance or real ranked full-text search is needed; the migration is a few days of work, not a rewrite.
+
+## Data, ethics and limits
+
+- **Metadata and thumbnails only.** No audio or video is served or hosted. Records link to their AAPB catalog page.
+- **Transcripts are searchable, not downloadable.** The API returns short snippets in search results and a character count and excerpt on record pages. The full text stays in the database for matching.
+- Metadata comes from AAPB's public feed; credit AAPB, WGBH and the Library of Congress, and the producing station.
+- The snapshot is refreshed by re-running the harvesters; AAPB updates records continuously. The OAI feed sometimes returns HTTP 500 mid-pagination; the harvesters restart and resume.
+- Ask mode answers only from retrieved snippets and metadata, and returns the records it used so every claim can be checked.
+
+## Credits
+
+Harvesting design based on [WGBH-MLA/AAPB2](https://github.com/WGBH-MLA/AAPB2) (catalog search, transcript file locations). Embeddings: `sentence-transformers/all-MiniLM-L6-v2` via `@huggingface/transformers`.
