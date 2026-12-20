@@ -67,6 +67,17 @@ def display_title(primary, series, episodes):
     parts = clean([*series, *episodes, primary])
     return "; ".join(parts) if len(parts) > 1 else (parts[0] if parts else "")
 TOPIC = re.compile(P + r"topic[^>]*>([^<]+)</(?:[a-z0-9]+:)?topic>")
+# AAPB MODS usually writes subjects as one element: <subject>A; B; C</subject>.
+SUBJECT_EL = re.compile(P + r"subject(?:\s[^>]*)?>(.*?)</(?:[a-z0-9]+:)?subject>", re.S)
+TAG = re.compile(r"<[^>]+>")
+
+
+def subject_terms(xml):
+    terms = []
+    for block in SUBJECT_EL.findall(xml):
+        text = TAG.sub(";", block)  # <name>...</name> children become separate terms
+        terms += [t.strip(" ;,") for t in text.split(";")]
+    return terms
 
 
 def read_raw(path):
@@ -110,7 +121,7 @@ def main(src, raw, dest):
             "series": clean([*series, *(t for k, t in items if k == "series")]),
             "collections": clean(t for k, t in items if k == "collection"),
             "programs": clean(t for k, t in items if k == "program"),
-            "topics": clean(TOPIC.findall(xml)),
+            "topics": clean([*TOPIC.findall(xml), *subject_terms(xml)]),
         }
     print(f"raw records with extras: {len(extra)}")
 

@@ -26,6 +26,22 @@ Two catalog behaviours are matched so local stations search the way they expect:
 - **Full display titles.** PBS Wisconsin's "Constitutional Minutes; Milwaukee desegregation; 106" is stored in MODS as three pieces: a primary title ("106"), a `relatedItem type="series"` ("Constitutional Minutes") and an `relatedItem type="episode"` ("Milwaukee desegregation"). `enrich_mods.py` rebuilds the catalog-style title and keeps every title part searchable, so "Milwaukee desegregation" finds it.
 - **Spoken words.** The catalog ranks items by words said on air because its Solr `text` field includes transcript and caption bodies. The snapshot does the same through transcript search; caption files (S3 `captions/{id}/{id}.srt1.srt` or `.vtt`) exist for some video records but were absent for every Wisconsin Public Radio and PBS Wisconsin item sampled.
 
+
+## Data coverage
+
+| Field | Records | Share |
+| --- | --- | --- |
+| Any record in the Online Reading Room | 195,764 | 100% |
+| Broadcast year | 160,188 | 82% |
+| Display title rebuilt from raw MODS (series; episode; part) | 195,764 | 100% |
+| Subject terms (`topics` facet) | 96,951 | 49.5% |
+| Genres (23 AAPB genre values) | 86,728 | 44.3% |
+| Series titles | 141,814 | 72% |
+| People (named roles in MODS) | 61,208 | 31% |
+| Public transcript | 130,655 | 67% |
+
+Subject terms come from two passes over AAPB's OAI MODS. The first pass saved all 195,764 records; the second kept the raw MODS XML, but the OAI cursor repeats after about 105,100 records in a fresh session, so `harvest/backfill_raw.py` fetches the remaining pages directly by offset token. `harvest/enrich_mods.py` parses both `<topic>` elements and the common `<subject>A; B; C</subject>` form. WUWM is a participating organization in AAPB but has nothing digitized in the Online Reading Room yet, so `/stations/wuwm` returns `recordCount: 0` and `/stations` lists it with `inSnapshot: false`.
+
 ## Architecture
 
 ```
