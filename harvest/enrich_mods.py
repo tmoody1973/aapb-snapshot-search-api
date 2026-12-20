@@ -9,7 +9,8 @@ records.enriched.jsonl with four extra fields:
   collections - <relatedItem type="collection"> titles
   programs    - <relatedItem type="program"> titles
 
-plus any <topic> elements folded into "subjects" (deduplicated).
+plus any <topic> elements folded into "subjects" (deduplicated), and named
+people (<name>/<namePart> whose role is not an institution) merged into "people".
 
 The raw file is being appended to while this may run, so the reader tolerates a
 truncated last gzip member.
@@ -70,6 +71,30 @@ TOPIC = re.compile(P + r"topic[^>]*>([^<]+)</(?:[a-z0-9]+:)?topic>")
 # AAPB MODS usually writes subjects as one element: <subject>A; B; C</subject>.
 SUBJECT_EL = re.compile(P + r"subject(?:\s[^>]*)?>(.*?)</(?:[a-z0-9]+:)?subject>", re.S)
 TAG = re.compile(r"<[^>]+>")
+NAME_EL = re.compile(P + r"name(?:\s[^>]*)?>(.*?)</(?:[a-z0-9]+:)?name>", re.S)
+NAME_PART = re.compile(P + r'namePart(\s[^>]*)?>([^<]*)<')
+ROLE_TERM = re.compile(P + r"roleTerm(?:\s[^>]*)?>([^<]*)<")
+# Roles held by institutions, not people.
+ORG_ROLES = {"producing organization", "publisher", "copyright holder", "production unit",
+             "organization", "corporate", "broadcaster", "station"}
+ORG_SUFFIX = re.compile(
+    r"\((Organization|Television station|Radio station|Firm|Corporate name)\)\s*$", re.I)
+
+
+def people(xml):
+    """Named people with roles like Guest, Host, Interviewee, Producer (not stations/publishers)."""
+    out = []
+    for block in NAME_EL.findall(xml):
+        role = " ".join(ROLE_TERM.findall(block)).strip().lower()
+        if role in ORG_ROLES:
+            continue
+        # Join given/family parts ('Jane' + 'Smith'); drop attribute parts (type="termsOfAddress").
+        parts = [val.strip() for attrs, val in NAME_PART.findall(block)
+                 if not (attrs or "").strip() and val.strip()]
+        name = re.sub(r"\s+", " ", " ".join(parts)).strip()
+        if name and not ORG_SUFFIX.search(name):
+            out.append(name)
+    return out
 
 
 def subject_terms(xml):
@@ -122,6 +147,7 @@ def main(src, raw, dest):
             "collections": clean(t for k, t in items if k == "collection"),
             "programs": clean(t for k, t in items if k == "program"),
             "topics": clean([*TOPIC.findall(xml), *subject_terms(xml)]),
+            "people": clean(people(xml)),
         }
     print(f"raw records with extras: {len(extra)}")
 
@@ -145,6 +171,8 @@ def main(src, raw, dest):
                 for k in ("genres", "series", "collections", "programs"):
                     if e[k]:
                         r[k] = e[k]
+                if e["people"]:
+                    r["people"] = clean(r.get("people", []) + e["people"])
             out.write(json.dumps(r, ensure_ascii=False) + "\n")
     print(f"records {n}, enriched {enriched} ({enriched / max(n, 1):.1%}), wrote {dest}")
 
@@ -153,6 +181,6 @@ if __name__ == "__main__":
     args = sys.argv[1:]
     main(
         args[0] if len(args) > 0 else f"{DIR}/records.jsonl",
-        args[1] if len(args) > 1 else f"{DIR}/raw/mods.jsonl.gz",
+        args[1] if len(args) > 1 else f"{DIR}/raw/mods_all.jsonl.gz",
         args[2] if len(args) > 2 else f"{DIR}/records.enriched.jsonl",
     )
