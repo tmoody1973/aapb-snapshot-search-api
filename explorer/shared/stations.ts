@@ -55,7 +55,7 @@ export const CURATED_STATIONS: CuratedStation[] = [
     name: "WUWM Milwaukee Public Radio",
     state: "Wisconsin",
     homepage: "https://www.wuwm.com",
-    note: "Added to the AAPB in 2024; its own archive is still mostly undigitized.",
+    note: "Accepted into AAPB in 2024. WUWM shipped its reel-to-reel, cassette and CD collection to GBH and the Library of Congress for digitization in early 2025; nothing is in the Online Reading Room yet, so this snapshot has no WUWM records.",
     aliases: ["wuwm (radio station : milwaukee, wis.)", "milwaukee public radio"],
     patterns: [/^wuwm/i, /^milwaukee public radio/i],
   },

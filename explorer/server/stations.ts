@@ -94,17 +94,42 @@ export async function findStation(input: string): Promise<Station | null> {
 
 export type StationListEntry = Pick<Station, "key" | "name" | "state" | "recordCount" | "curated" | "homepage" | "note"> & {
   orgNames: string[];
+  /** False for stations catalogued in AAPB but not yet in the Online Reading Room snapshot (e.g. WUWM). */
+  inSnapshot: boolean;
 };
+
+/** Two-letter postal code -> state name, so `state=WI` and `state=Wisconsin` behave the same. */
+const STATE_NAMES: Record<string, string> = {
+  al: "alabama", ak: "alaska", az: "arizona", ar: "arkansas", ca: "california", co: "colorado",
+  ct: "connecticut", de: "delaware", dc: "district of columbia", fl: "florida", ga: "georgia",
+  hi: "hawaii", id: "idaho", il: "illinois", in: "indiana", ia: "iowa", ks: "kansas", ky: "kentucky",
+  la: "louisiana", me: "maine", md: "maryland", ma: "massachusetts", mi: "michigan", mn: "minnesota",
+  ms: "mississippi", mo: "missouri", mt: "montana", ne: "nebraska", nv: "nevada", nh: "new hampshire",
+  nj: "new jersey", nm: "new mexico", ny: "new york", nc: "north carolina", nd: "north dakota",
+  oh: "ohio", ok: "oklahoma", or: "oregon", pa: "pennsylvania", ri: "rhode island",
+  sc: "south carolina", sd: "south dakota", tn: "tennessee", tx: "texas", ut: "utah", vt: "vermont",
+  va: "virginia", wa: "washington", wv: "west virginia", wi: "wisconsin", wy: "wyoming", pr: "puerto rico",
+};
+
+export function normalizeState(input: string | undefined): string | undefined {
+  const s = input?.trim().toLowerCase();
+  if (!s) return undefined;
+  return STATE_NAMES[s] ?? s;
+}
 
 export async function listStations(opts: { state?: string; limit?: number } = {}): Promise<StationListEntry[]> {
   await orgRows();
-  const state = opts.state?.trim().toLowerCase();
-  let list = Array.from(cache!.byKey.values()).filter(s => s.recordCount > 0);
-  if (state) list = list.filter(s => (s.state ?? "").toLowerCase() === state || s.orgNames.some(o => o.toLowerCase().includes(state)));
+  const state = normalizeState(opts.state);
+  // Curated stations always appear, even at zero records, so a station install can find itself.
+  let list = Array.from(cache!.byKey.values()).filter(s => s.recordCount > 0 || s.curated);
+  if (state) {
+    list = list.filter(s => (s.state ?? "").toLowerCase() === state
+      || s.orgNames.some(o => o.toLowerCase().replace(/\s*\([a-z]{2}\)\s*$/, "").includes(state)));
+  }
   // Curated stations first, then by size.
   list.sort((a, b) => Number(b.curated) - Number(a.curated) || b.recordCount - a.recordCount);
   return list.slice(0, opts.limit ?? 100).map(({ key, name, state, recordCount, curated, homepage, note, orgNames }) => ({
-    key, name, state, recordCount, curated, homepage, note, orgNames,
+    key, name, state, recordCount, curated, homepage, note, orgNames, inSnapshot: recordCount > 0,
   }));
 }
 

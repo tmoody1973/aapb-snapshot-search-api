@@ -222,6 +222,15 @@ describe("stations", () => {
   it("lists Wisconsin stations and returns a timeline with gaps", async () => {
     const list = await listStations({ state: "Wisconsin", limit: 20 });
     expect(list.map(s => s.key)).toContain("wpr");
+    // WUWM is catalogued in AAPB but has nothing in the Online Reading Room yet; it must still be listed.
+    const wuwm = list.find(s => s.key === "wuwm");
+    expect(wuwm).toBeDefined();
+    expect(wuwm!.recordCount).toBe(0);
+    expect(wuwm!.inSnapshot).toBe(false);
+    expect(list.find(s => s.key === "wpr")!.inSnapshot).toBe(true);
+    // Postal code and full name must behave the same.
+    const byCode = await listStations({ state: "WI", limit: 20 });
+    expect(byCode.map(s => s.key)).toEqual(expect.arrayContaining(["wpr", "pbs-wisconsin", "wuwm", "wmvs"]));
     const st = await findStation("wpr");
     const years = await stationTimeline(st!);
     expect(years.length).toBeGreaterThan(0);
