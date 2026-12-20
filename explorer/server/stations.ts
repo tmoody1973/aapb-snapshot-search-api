@@ -175,7 +175,7 @@ export async function stationTimeline(station: Station, opts: { topic?: string; 
   const rows = (rowsOf(await db.execute(sql`
     SELECT r.year AS year, COUNT(*) AS n FROM archive_records r
     WHERE r.year BETWEEN ${from} AND ${to} AND ${cond}
-      ${topic ? sql`AND EXISTS (SELECT 1 FROM archive_topics tt WHERE tt.recordId = r.id AND tt.topic = ${topic})` : sql``}
+      ${topic ? sql`AND EXISTS (SELECT 1 FROM archive_topics tt WHERE tt.recordId = r.id AND LOWER(tt.topic) = LOWER(${topic}))` : sql``}
     GROUP BY r.year ORDER BY r.year`)) as unknown) as { year: number; n: number }[];
   return rows.map(r => ({ year: Number(r.year), count: Number(r.n) }));
 }

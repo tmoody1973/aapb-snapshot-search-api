@@ -1,5 +1,13 @@
 import { Link, useLocation } from "wouter";
 import type { ReactNode } from "react";
+import { trpc } from "@/lib/trpc";
+
+function snapshotDate(iso: string | null | undefined): string | null {
+  if (!iso) return null;
+  const d = new Date(iso);
+  if (Number.isNaN(d.getTime())) return null;
+  return d.toLocaleDateString("en-US", { month: "short", day: "numeric", year: "numeric", timeZone: "UTC" });
+}
 
 /** Two overlapping tape reels: navy and rust, the Broadcast Ledger mark. */
 export function ReelMark({ size = 28 }: { size?: number }) {
@@ -30,6 +38,8 @@ const NAV = [
 
 export default function SiteLayout({ children }: { children: ReactNode }) {
   const [location] = useLocation();
+  const stats = trpc.archive.stats.useQuery(undefined, { staleTime: 10 * 60 * 1000, refetchOnWindowFocus: false });
+  const asOf = snapshotDate(stats.data?.lastImport);
   return (
     <div className="min-h-screen flex flex-col bg-background">
       <header className="sticky top-0 z-30 bg-background/95 backdrop-blur border-b-2 border-ink">
@@ -55,6 +65,16 @@ export default function SiteLayout({ children }: { children: ReactNode }) {
       </header>
       <main className="flex-1">{children}</main>
       <footer className="border-t-2 border-ink mt-16">
+        <div className="border-b border-ink/20">
+          <div className="max-w-6xl mx-auto px-4 sm:px-6 py-2.5 text-xs text-muted-foreground flex flex-wrap gap-x-4 gap-y-1">
+            <span className="ledger-label !text-[0.6rem]">Archive snapshot</span>
+            <span>{asOf ? `as of ${asOf}` : "loading…"}</span>
+            <span className="hidden sm:inline">·</span>
+            <span>Data: AAPB (GBH and the Library of Congress)</span>
+            <span className="hidden sm:inline">·</span>
+            <span>Online Reading Room items only</span>
+          </div>
+        </div>
         <div className="max-w-6xl mx-auto px-4 sm:px-6 py-10 grid gap-8 md:grid-cols-[1.4fr_1fr_1fr] text-sm">
           <div>
             <div className="flex items-center gap-2.5">
@@ -78,8 +98,8 @@ export default function SiteLayout({ children }: { children: ReactNode }) {
           <div>
             <div className="ledger-label mb-3">Built for</div>
             <p className="text-muted-foreground leading-relaxed">
-              Station Historian, a Station Historian tool exploring AAPB + Milwaukee Legistar for the
-              Atlassian Codegeist 2026 challenge.
+              Station Historian, bringing AAPB and Milwaukee Legistar history into Jira, Confluence
+              and Rovo for the Atlassian Codegeist 2026 challenge.
             </p>
           </div>
         </div>

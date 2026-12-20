@@ -242,4 +242,16 @@ describe("stations", () => {
     expect(gapYears(years)).toEqual(["1972-1973", "1976-1977", "1979"]);
     expect(gapYears([])).toEqual([]);
   });
+
+  it("matches timeline topics by name, ignoring case and surrounding spaces", async () => {
+    const st = await findStation("pbs-wisconsin");
+    const sum = (ys: { count: number }[]) => ys.reduce((n, y) => n + y.count, 0);
+    const canonical = await stationTimeline(st!, { topic: "Local Communities" });
+    const sloppy = await stationTimeline(st!, { topic: "  local communities " });
+    expect(sum(canonical)).toBe(49); // 47 before the Dec 20 re-import added subject terms
+    expect(sum(sloppy)).toBe(sum(canonical));
+    // A different spelling is a different topic and does not match.
+    const other = await stationTimeline(st!, { topic: "Local Community" });
+    expect(sum(other)).toBe(0);
+  });
 });
